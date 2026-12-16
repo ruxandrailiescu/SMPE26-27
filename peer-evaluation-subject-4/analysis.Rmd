@@ -1,0 +1,112 @@
+---
+title: 'Subject 4: Latency and capacity estimation for a network connection from asymmetric
+  measurements'
+author: "Ruxandra Iliescu"
+date: "2026-12-15"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Parsing the log file (liglab2)
+
+```{r}
+log <- readLines("liglab2.log")
+length(log)
+```
+
+```{r}
+pattern <- "^\\[([0-9.]+)\\] ([0-9]+) bytes from ([^ ]+) \\(([0-9.]+)\\): icmp_seq=[0-9]+ ttl=[0-9]+ time=([0-9.]+) ms$"
+ok <- grepl(pattern, log)
+sum(!ok)
+head(log[!ok])
+```
+There are 377 lines which are not complete, but some may be usable if they contain the `timestamp`, `message size`, and `time`.
+
+```{r}
+incomplete <- log[!ok]
+has_timestamp <- grepl("^\\[[0-9.]+\\]", incomplete)
+has_size      <- grepl("[0-9]+ bytes", incomplete)
+has_time      <- grepl("time=[0-9.]+ ms", incomplete)
+usable <- incomplete[has_timestamp & has_size & has_time]
+length(usable)
+head(usable)
+```
+
+An important field is missing, so these data points must be removed from further analysis. We now have 44036 observations from the first dataset (liglab2).
+
+```{r}
+data <- log[ok]
+length(data)
+```
+
+```{r}
+head(data)
+```
+
+```{r}
+df <- data.frame(
+  timestamp = as.numeric(sub(pattern, "\\1", data)),
+  size      = as.integer(sub(pattern, "\\2", data)),
+  time       = as.numeric(sub(pattern, "\\5", data))
+)
+```
+
+Check that the head of the dataframe matches the lines printed by `head(data)`
+
+```{r}
+head(df)
+```
+
+Check that `timestamp` is a floating-point value.
+
+```{r}
+typeof(df$timestamp)
+print(head(df$timestamp), digits = 16)
+```
+
+Add a readable date format as a new column in the dataframe.
+
+```{r}
+df$date <- as.POSIXct(df$timestamp, origin = "1970-01-01", tz = "UTC")
+head(df)
+```
+
+# 1. Plot the time evolution of transmission time, if useful at different moments in time and/or on different time scales, in order to evaluate the temporal stability of the phenomenon. Can the variations be explained solely by message size?
+
+```{r}
+range(df$date)
+diff(range(df$date))
+```
+
+Create a helper function to plot any time window
+
+```{r}
+library(ggplot2)
+plot_window <- function(start, duration_s) {
+  w <- subset(df, date >= start & date < start + duration_s)
+  ggplot(w, aes(date, time)) +
+    geom_point(size = 0.4, alpha = 0.5) +
+    labs(x = "Timestamp", y = "Time (ms)")
+}
+```
+
+Plot for the entire period. This is an example of a bad visualization method :)
+
+```{r}
+t0 <- min(df$date)
+plot_window(t0, 9600)
+```
+Plot for the first 10 minutes (not better). I want to try out two ideas: group the observations and try to visualize them that way (+ some descriptive statistics), and also visualize the observations on the log scale, because there are big differences in the measured time, which leads to that thick band of data points near 0 ms and some even going up to 200+ ms.
+
+```{r}
+plot_window(t0, 600)
+```
+
+In the log scale, equal ratios take equal space (e.g., the distance from 1 to 10 ms is the same as from 10 to 100 ms; log(1)-log(10)=log(1/10)=log(10/100)=log(10)-log(100)).
+
+```{r}
+plot_window(t0, 9600) + scale_y_log10()
+```
