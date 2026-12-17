@@ -110,3 +110,24 @@ In the log scale, equal ratios take equal space (e.g., the distance from 1 to 10
 ```{r}
 plot_window(t0, 9600) + scale_y_log10()
 ```
+Visually, there seems to be temporal stability of the phenomenon, even though the range of values of transmission time is large. 
+Computing some descriptive statistics of the dataset:
+
+```{r}
+summary(df$time)
+```
+
+So, the sample mean is the 86% quantile of the empirical distribution (i.e., the probability that a data point is less than the sample mean is 86%).
+
+```{r}
+sample_mean <- mean(df$time)
+ecdf(df$time)(sample_mean)
+```
+
+```{r}
+hist(df$time)
+```
+```{r}
+qqnorm(df$time); qqline(df$time)
+```
+Outliers are going to be problematic, so perhaps it is a good idea to consider removing them or finding robust estimation methods.
