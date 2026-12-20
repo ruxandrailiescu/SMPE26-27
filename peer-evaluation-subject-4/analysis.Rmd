@@ -99,6 +99,7 @@ Plot for the entire period. This is an example of a bad visualization method :)
 t0 <- min(df$date)
 plot_window(t0, 9600)
 ```
+
 Plot for the first 10 minutes (not better). I want to try out two ideas: group the observations and try to visualize them that way (+ some descriptive statistics), and also visualize the observations on the log scale, because there are big differences in the measured time, which leads to that thick band of data points near 0 ms and some even going up to 200+ ms.
 
 ```{r}
@@ -110,6 +111,7 @@ In the log scale, equal ratios take equal space (e.g., the distance from 1 to 10
 ```{r}
 plot_window(t0, 9600) + scale_y_log10()
 ```
+
 Visually, there seems to be temporal stability of the phenomenon, even though the range of values of transmission time is large. 
 Computing some descriptive statistics of the dataset:
 
@@ -127,7 +129,128 @@ ecdf(df$time)(sample_mean)
 ```{r}
 hist(df$time)
 ```
+
 ```{r}
-qqnorm(df$time); qqline(df$time)
+range(df$size)
 ```
-Outliers are going to be problematic, so perhaps it is a good idea to consider removing them or finding robust estimation methods.
+
+In the previous log-scale plot (timestamp on x-axis and transmission time on y-axis), I claimed that the phenomenon might be temporally stable. However, because many points overlap, I want to perform some summaries by grouping observations at different time scales.
+
+```{r}
+library(dplyr)
+
+summarise_by <- function(bin_s) {
+  df |>
+    mutate(bin = as.POSIXct(floor(timestamp / bin_s) * bin_s,
+                            origin = "1970-01-01", tz = "UTC")) |>
+    group_by(bin) |>
+    summarise(n = n(), p10 = quantile(time, 0.10), med = median(time),
+              mean = mean(time), p90 = quantile(time, 0.90)) |>
+    mutate(bin_s = bin_s)
+}
+
+plot_summary <- function(s) {
+  ggplot(s, aes(bin)) +
+    geom_ribbon(aes(ymin = p10, ymax = p90), fill = "grey80") +
+    geom_line(aes(y = med, colour = "median")) +
+    geom_line(aes(y = mean, colour = "mean")) +
+    scale_y_log10() +
+    labs(x = "Time (UTC)", y = "Transmission time (ms, log scale)", colour = NULL)
+}
+```
+
+## 1-minute summary plot
+
+```{r}
+plot_summary(summarise_by(60))
+```
+
+## 5-minute summary plot
+
+```{r}
+plot_summary(summarise_by(300))
+```
+
+Based on these plots, the phenomenon no longer looks temporally stable (i.e., there is small variability in transmission time across the time series). The first plot (before any groupings) looked "temporally stable" because the range of values of the transmission time did not increase across the time series.
+
+## Can the variations be explained solely by message size?
+
+In order to check this, I am going to look at the transmission time across the time series at constant size, for different sizes.
+
+```{r}
+summary(df$size)
+```
+```{r}
+hist(df$size)
+```
+```{r}
+bands <- df |>
+  mutate(band = case_when(between(size, 100, 150)   ~ "100-150 bytes",
+                          between(size, 1000, 1050) ~ "1000-1050 bytes",
+                          between(size, 1800, 1850) ~ "1800-1850 bytes")) |>
+  filter(!is.na(band)) |>
+  mutate(band = factor(band, levels = c("100-150 bytes", "1000-1050 bytes",
+                                        "1800-1850 bytes")))
+
+ggplot(bands, aes(date, time)) +
+  geom_point(size = 0.5, alpha = 0.4) +
+  facet_wrap(~ band, ncol = 1) +
+  scale_y_log10() +
+  labs(x = "Time (UTC)", y = "Transmission time (ms, log scale)")
+```
+
+I checked only for 3 bins of message sizes, but even in this case, the variability in transmission time cannot be solely explained by the message size.
+
+# 2. Plot the transmission time as a function of message size. You should observe a "disruption", a size starting from which the variability changes qualitatively. Estimate this time graphically, in order to treat the two classes of message size separately.
+
+```{r}
+p_size <- ggplot(df, aes(size, time)) +
+  geom_point(size = 0.4, alpha = 0.1) +
+  labs(x = "Message size (bytes)", y = "Transmission time (ms)")
+
+p_size + coord_cartesian(ylim = c(0, quantile(df$time, 0.95)))
+p_size + scale_y_log10()
+```
+
+IQR measures width of the middle 50% of pings:
+- up to 1480 bytes ~0.15 ms
+- above 1480 bytes ~0.20 ms
+
+```{r}
+by_size <- df |>
+  mutate(size_bin = 20 * floor(size / 20) + 10) |>  # put pings in 20-byte groups, labelled by midpoint
+  group_by(size_bin) |>
+  summarise(min = min(time), median = median(time),
+            mean = mean(time), IQR = IQR(time))
+
+ggplot(by_size, aes(size_bin, IQR)) +
+  geom_point() +
+  labs(x = "Message size (bytes)", y = "IQR of transmission time (ms)")
+```
+
+95th percentile
+- up to 1480 bytes: 95% of pings are faster than ~20 ms
+- above 1480 bytes: 95% of pings are faster than ~60-80 ms
+
+The standard deviation plot shows the typical distance from the mean, including extremes.
+
+```{r}
+by_size_tail <- df |>
+  mutate(size_bin = 20 * floor(size / 20) + 10) |>
+  group_by(size_bin) |>
+  summarise(sd = sd(time), p95 = quantile(time, 0.95))
+
+ggplot(by_size_tail, aes(size_bin, p95)) +
+  geom_point() +
+  labs(x = "Message size (bytes)", y = "95th percentile of transmission time (ms)")
+
+ggplot(by_size_tail, aes(size_bin, sd)) +
+  geom_point() +
+  labs(x = "Message size (bytes)", y = "Standard deviation (ms)")
+```
+
+# 3. Perform a linear regression for each class and estimate the corresponding values of L and C. Superpose the result of this regression onto the preceding plot.
+
+```{r}
+
+```
